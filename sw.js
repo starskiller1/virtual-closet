@@ -1,6 +1,6 @@
 // Guarda la app en el teléfono para que abra sin internet. Al cambiar archivos, sube el número de V.
 // Sube también VV solo si cambia algo dentro de vendor/ (son 16 MB). La ropa no se guarda aquí, sino en IndexedDB.
-const V = 'mi-closet-v3', VV = 'mi-closet-vendor-1';
+const V = 'mi-closet-v4', VV = 'mi-closet-vendor-1';
 const FILES = ['./', 'index.html', 'app.css', 'combinar.js', 'app.js', 'worker.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 const VENDOR = ['vendor/fuente.woff2', 'vendor/ort.wasm.min.js', 'vendor/ort-wasm-simd-threaded.mjs', 'vendor/ort-wasm-simd-threaded.wasm', 'vendor/u2netp.onnx'];
 async function install() {

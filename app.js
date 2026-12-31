@@ -191,7 +191,7 @@ async function editItem(id) {
   } catch (e) { fail(e); }
 }
 async function buildItem(d) {
-  const old = get(d.id), it = { created: Date.now(), state: 'Disponible', fav: false, lastUsed: '', ...old, check: false, warn: '' };
+  const old = get(d.id), it = { created: Date.now(), state: 'Disponible', fav: false, lastUsed: '', ...old, check: false, warn: '', std: 1 };
   for (const k of ['id', 'name', 'cat', 'color', 'color2', 'formal', 'uses', 'pattern', 'season', 'material', 'brand', 'family', 'power', 'time', 'light', 'tone', 'rot']) it[k] = d[k];
   it.name = (d.name || '').trim() || autoName(d);
   [it.img, it.thumb, it.orig, it.mask] = await Promise.all([toBlob(d.out.cv, 'image/png'), thumb(d.out.cv), old ? old.orig : toBlob(d.src, 'image/jpeg', .88), toBlob(d.mask, 'image/png')]);
@@ -224,14 +224,27 @@ function doubt(d) {
   for (let i = 3, p = 0; i < m.length; i += 4, p++) if (m[i] > 127) { n++; if (p % N === 0 || p % N === N - 1 || p < N || p >= N * (N - 1)) e++; }
   return n < N * N * .03 ? 'Se ve muy pequeña' : e > 10 ? 'Quedó cortada en la foto' : n > N * N * .85 ? 'Revisa el recorte' : '';
 }
+// Qué tanto se parecen dos recortes (1 = iguales). Sirve para no tocar los que se corrigieron a mano.
+function alike(a, b) {
+  const f = m => { const c = canvas(128), x = ctx2(c); x.drawImage(m, 0, 0, 128, 128); return x.getImageData(0, 0, 128, 128).data; }, p = f(a), q = f(b); let u = 0, v = 0;
+  for (let i = 3; i < p.length; i += 4) { const x = p[i] > 127, y = q[i] > 127; if (x && y) v++; if (x || y) u++; } return u ? v / u : 0;
+}
+async function improve(it) {
+  const d = { ...it, src: await readPhoto(it.orig), mask: await readPhoto(it.mask) }; let nm = null;
+  if (!it.std && THICK.includes(it.cat)) try { if (alike(d.mask, await makeMask(d.src)) > .985) { const m = await makeMask(d.src, true); if (alike(d.mask, m) > .7) d.mask = nm = m; } } catch (e) { console.error(e); }
+  d.rot = it.rot || autoRot(d.mask); d.tone = it.tone || autoTone(d.src, d.mask); d.out = compose(d); if (d.out.empty) return;
+  const [img, th, mask] = await Promise.all([toBlob(d.out.cv, 'image/png'), thumb(d.out.cv), nm ? toBlob(nm, 'image/png') : it.mask]);
+  if (get(it.id) === it) await save({ ...it, img, thumb: th, mask, rot: d.rot, tone: d.tone, std: 1 }); // si cambió mientras tanto, se respeta el cambio
+}
+let fixing = null;
+async function improveAll(l) {
+  if (fixing) return; fixing = { n: 0, of: l.length }; tick();
+  for (const id of l) { const it = get(id); fixing.n++; tick(); if (it) try { await improve(it); } catch (e) { if (e?.name === 'QuotaExceededError') { fixing = null; fail(e); return; } console.error(e); } }
+  fixing = null; toast('Listo: tus fotos quedaron parejas'); tick();
+}
 async function uniform() {
   if (!await ask('¿Uniformar tus fotos?', 'Endereza, centra e iguala el tamaño de todas. Tus correcciones de recorte y las fotos originales se conservan.', 'Uniformar')) return;
-  let n = 0; const l = items.map(i => i.id);
-  for (const id of l) {
-    const it = get(id); toast(`Uniformando ${++n} de ${l.length}…`); if (!it) continue;
-    try { const d = { ...it, src: await readPhoto(it.orig), mask: await readPhoto(it.mask) }; d.rot = it.rot || autoRot(d.mask); d.tone = it.tone || autoTone(d.src, d.mask); d.out = compose(d); if (d.out.empty) continue; const [img, th] = await Promise.all([toBlob(d.out.cv, 'image/png'), thumb(d.out.cv)]), now = get(id); if (now) await save({ ...now, img, thumb: th, rot: d.rot, tone: d.tone }); } catch (e) { fail(e); return; }
-  }
-  toast('Listo: tus fotos quedaron parejas'); render();
+  go('closet'); improveAll(items.map(i => i.id));
 }
 // ---------- Cámara rápida ----------
 let camera = null;
@@ -326,7 +339,7 @@ const V = {
 <div style="flex:none;display:flex;gap:8px;padding:0 16px 8px"><input id="q" type="search" placeholder="Buscar" aria-label="Buscar prendas" value="${esc(filter.q)}" autocomplete="off"><button class="chip" data-act="more" aria-expanded="${more}" aria-pressed="${more || !!(filter.color || filter.state)}">Filtros</button></div>
 <div class="row" id="cats">${chips(cats, 'cat', filter.cat)}</div>
 ${more ? `<div class="row">${chips(['Disponible', 'En lavado'], 'fstate', filter.state)}</div><div class="row">${cols.map(c => swatch(c, 'fcolor', filter.color === c)).join('')}</div>` : ''}
-<div class="scroll stack">${items.some(i => i.check) ? `<div class="note go"><span>${items.filter(i => i.check).length} por revisar</span><a class="chip" href="#revisar" style="background:#3a3d46;color:inherit;text-decoration:none;display:flex;align-items:center">Revisar</a></div>` : ''}${need ? '<div class="note go"><span>Tienes cambios sin respaldar.</span><button class="chip" data-act="export" style="background:#3a3d46">Respaldar</button></div>' : ''}<div id="list"></div></div>`;
+<div class="scroll stack">${fixing ? `<div class="note" role="status">Mejorando tus fotos: ${fixing.n} de ${fixing.of}. No cierres la app.</div>` : ''}${items.some(i => i.check) ? `<div class="note go"><span>${items.filter(i => i.check).length} por revisar</span><a class="chip" href="#revisar" style="background:#3a3d46;color:inherit;text-decoration:none;display:flex;align-items:center">Revisar</a></div>` : ''}${need ? '<div class="note go"><span>Tienes cambios sin respaldar.</span><button class="chip" data-act="export" style="background:#3a3d46">Respaldar</button></div>' : ''}<div id="list"></div></div>`;
   },
   favoritos() {
     const f = items.filter(i => i.fav), k = looks().map(x => [x, x.ids.map(get).filter(Boolean)]).filter(x => x[1].length);
@@ -487,7 +500,7 @@ async function importAll(f) {
     const z = await unzip(f), j = JSON.parse(await z.get('closet.json').text()), cn = COLORS.map(c => c[0]); if (j.app !== 'mi-closet') throw new Error('formato');
     list = j.items.map(r => {
       if (!/^[\w-]{1,60}$/.test(r.id)) throw new Error('formato');
-      const it = { id: r.id, name: str(r.name, 'Prenda'), cat: str(r.cat, 'Camisas'), color: one(r.color, cn, 'Gris'), color2: one(r.color2, cn, ''), formal: Math.min(5, Math.max(1, r.formal | 0)), uses: (Array.isArray(r.uses) ? r.uses : []).filter(u => USES.includes(u)), pattern: one(r.pattern, PATS, 'Liso'), season: one(r.season, SEASON, 'Todo el año'), material: str(r.material), brand: str(r.brand), family: one(r.family, FAM, 'Fresco'), power: one(r.power, POWER, 'Media'), time: one(r.time, TIME, 'Ambos'), light: +r.light || 0, tone: +r.tone || 0, rot: Math.max(-45, Math.min(45, +r.rot || 0)), check: !!r.check, warn: str(r.warn), state: one(r.state, ['Disponible', 'En lavado'], 'Disponible'), fav: !!r.fav, lastUsed: /^\d{4}-\d\d-\d\d$/.test(r.lastUsed) ? r.lastUsed : '', created: +r.created || Date.now() };
+      const it = { id: r.id, name: str(r.name, 'Prenda'), cat: str(r.cat, 'Camisas'), color: one(r.color, cn, 'Gris'), color2: one(r.color2, cn, ''), formal: Math.min(5, Math.max(1, r.formal | 0)), uses: (Array.isArray(r.uses) ? r.uses : []).filter(u => USES.includes(u)), pattern: one(r.pattern, PATS, 'Liso'), season: one(r.season, SEASON, 'Todo el año'), material: str(r.material), brand: str(r.brand), family: one(r.family, FAM, 'Fresco'), power: one(r.power, POWER, 'Media'), time: one(r.time, TIME, 'Ambos'), light: +r.light || 0, tone: +r.tone || 0, rot: Math.max(-45, Math.min(45, +r.rot || 0)), std: r.std ? 1 : 0, check: !!r.check, warn: str(r.warn), state: one(r.state, ['Disponible', 'En lavado'], 'Disponible'), fav: !!r.fav, lastUsed: /^\d{4}-\d\d-\d\d$/.test(r.lastUsed) ? r.lastUsed : '', created: +r.created || Date.now() };
       for (const k in KINDS) { const b = z.get(`${k}/${r.id}.${KINDS[k]}`); if (!b) throw new Error('formato'); it[k] = new Blob([b], { type: KINDS[k] === 'png' ? 'image/png' : 'image/jpeg' }); }
       return it;
     });
@@ -558,5 +571,6 @@ addEventListener('hashchange', render);
   try { items = (await tx('readonly', s => s.getAll())).sort((a, b) => b.created - a.created); }
   catch (e) { console.error(e); view.innerHTML = '<div class="empty"><h2>No pude abrir tu clóset</h2><p class="mute">Sal del modo privado de Safari y vuelve a abrir la app.</p></div>'; return; }
   render();
+  const old = items.filter(i => !i.std).map(i => i.id); if (old.length) setTimeout(() => improveAll(old), 1500); // mejora una sola vez lo guardado con versiones anteriores
   if ('serviceWorker' in navigator && isSecureContext) { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !draft && !batch.q.length && !camera) location.reload(); }); navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(console.error); }
 })();
