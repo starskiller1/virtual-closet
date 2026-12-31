@@ -184,6 +184,41 @@ async function saveDraft() {
   } catch (e) { d.saving = false; render(); fail(e); }
 }
 
+// ---------- Combinaciones ----------
+// En Hermosillo el calor va de abril a octubre; el botón de clima permite cambiarlo.
+const comb = { occ: 'Trabajo', lv: 0, clima: [3, 4, 5, 6, 7, 8, 9].includes(new Date().getMonth()) ? 'Calor' : 'Fresco', palette: 'Cualquiera', anchor: '', seen: new Set(), res: null };
+let fresh = true;
+const looks = () => ls.get('looks', []).filter(x => x && Array.isArray(x.ids));
+const lookIds = fit => Combinar.ORDER.map(k => fit[k]?.id).filter(Boolean);
+const fitOf = ps => Object.fromEntries(ps.map(i => [Combinar.SLOT[i.cat], i]).filter(x => x[0]));
+const pairKey = fit => [fit.top, fit.bottom].filter(Boolean).map(i => i.id).join('|');
+const combOpts = () => ({ ...comb, days: s => s ? day(today()) - day(s) : 999, nope: ls.get('nope', []), liked: looks().map(x => pairKey(fitOf(x.ids.map(get).filter(Boolean)))) });
+const newLooks = () => { if (comb.anchor && !get(comb.anchor)) comb.anchor = ''; return Combinar.make(items, combOpts()); };
+const current = () => comb.res?.looks.find(x => x.lv === comb.lv);
+function missText(m) {
+  const no = Combinar.OCC[comb.occ].no, n = { top: no.includes('Camisetas') ? 'una camisa' : no.includes('Camisas') ? 'una camiseta' : 'una camisa o camiseta', bottom: no.includes('Mezclilla') ? 'un pantalón' : 'un pantalón o mezclilla', shoes: no.includes('Tenis') ? 'zapatos o botas' : no.includes('Zapatos') ? 'tenis' : 'calzado' }, l = m.map(k => n[k]);
+  return `Agrega ${l.length > 1 ? l.slice(0, -1).join(', ') + ' y ' + l.at(-1) : l[0]} para completar la combinación. Si ya lo tienes, revisa que esté disponible y en la categoría correcta.`;
+}
+function collage(fit, tap) {
+  const im = k => { const i = fit[k]; if (!i) return ''; const p = `<img alt="${esc(i.name)}" src="${url(i, tap ? 'img' : 'thumb')}">`; return tap ? `<button class="pc ${k}" data-act="swap" data-v="${k}" aria-label="Cambiar ${esc(i.name)}">${p}</button>` : `<span class="pc ${k}">${p}</span>`; };
+  return `<div class="look"><div class="big">${['coat', 'top', 'bottom'].map(im).join('')}</div><div class="small4">${Combinar.ORDER.slice(3).map(im).join('')}</div></div>`;
+}
+function swap(k) {
+  const l = current(), fit = l.fit, opt = Combinar.options(items, k, fit, { ...combOpts(), pal: Combinar.PAL[comb.palette] }), core = ['top', 'bottom', 'shoes'].includes(k), d = $('#dlg');
+  d.innerHTML = `<h2>Cambiar ${Combinar.NAMES[k]}</h2>${opt.length > 1 ? `<div class="pick">${opt.map(i => `<button data-id="${esc(i.id)}" aria-pressed="${i === fit[k]}"><img alt="" src="${url(i, 'thumb')}"><span>${esc(i.name)}</span></button>`).join('')}</div>` : '<p class="mute" style="margin-top:8px">Es la única que tienes disponible para esta ocasión.</p>'}<div class="bar">${core ? '' : '<button class="sec" data-id="">Quitar</button>'}<button class="sec" data-x>Cerrar</button></div>`;
+  d.onclose = null; d.querySelectorAll('button').forEach(b => b.onclick = () => { d.close(); if ('id' in b.dataset) { fit[k] = get(b.dataset.id) || null; render(); } }); d.showModal();
+}
+async function wearAll() {
+  const [r, id] = route(), ids = r === 'look' ? looks().find(x => x.id === id).ids.filter(get) : lookIds(current().fit), old = ids.map(i => [i, get(i).lastUsed]);
+  if (old.every(x => x[1] === today())) return;
+  const put = async l => { for (const [i, v] of l) { const c = get(i); if (c) await save({ ...c, lastUsed: v }); } refit(); render(); };
+  try { await put(ids.map(i => [i, today()])); toast('Anotada para hoy', 'Deshacer', () => put(old).catch(fail)); } catch (e) { fail(e); }
+}
+// Después de guardar cambios, la combinación en pantalla apunta a los datos nuevos.
+const refit = () => comb.res?.looks.forEach(l => { for (const k in l.fit) l.fit[k] = l.fit[k] && get(l.fit[k].id) || null; });
+const up = () => { const e = view.querySelector('.scroll'); if (e) e.scrollTop = 0; };
+const reset = o => { Object.assign(comb, o, { res: null }); up(); render(); };
+
 // ---------- Pantallas ----------
 let filter = { cat: 'Todo', q: '', color: '', state: '' }, more = false, showOrig = false, brush = null;
 const go = h => { if (location.hash === '#' + h) render(); else location.hash = h; };
@@ -205,13 +240,29 @@ ${more ? `<div class="row">${chips(['Disponible', 'En lavado'], 'fstate', filter
 <div class="scroll stack">${need ? '<div class="note go"><span>Tienes cambios sin respaldar.</span><button class="chip" data-act="export" style="background:#3a3d46">Respaldar</button></div>' : ''}<div id="list"></div></div>`;
   },
   favoritos() {
-    const f = items.filter(i => i.fav);
-    return `<header><h1>Favoritos</h1></header>` + (f.length ? `<div class="scroll"><div class="grid">${f.map(tile).join('')}</div></div>` : `<div class="empty"><h2>Aún no tienes favoritos</h2><p class="mute">Abre una prenda y toca el corazón para verla aquí.</p><a class="pri" href="#closet">Ir a mi clóset</a></div>`);
+    const f = items.filter(i => i.fav), k = looks().map(x => [x, x.ids.map(get).filter(Boolean)]).filter(x => x[1].length);
+    if (!f.length && !k.length) return `<header><h1>Favoritos</h1></header><div class="empty"><h2>Aún no tienes favoritos</h2><p class="mute">Guarda una combinación, o abre una prenda y toca el corazón.</p><a class="pri" href="#combinar">Ver combinaciones</a></div>`;
+    return `<header><h1>Favoritos</h1></header><div class="scroll stack">${k.length ? `<h2>Combinaciones</h2><div class="grid">${k.map(([x, ps]) => `<a class="tile" href="#look-${esc(x.id)}">${collage(fitOf(ps))}<b>${esc(x.occ)}</b><span>${esc(ps.slice(0, 2).map(i => i.name).join(', '))}</span></a>`).join('')}</div>` : ''}${f.length ? `<h2>Prendas</h2><div class="grid">${f.map(tile).join('')}</div>` : ''}</div>`;
   },
   combinar() {
-    const a = items.filter(i => i.state === 'Disponible' && i.uses.includes('Trabajo')), n = c => a.filter(i => c.includes(i.cat)).length;
-    const l = [['Camisas', n(['Camisas'])], ['Pantalones o mezclilla', n(['Pantalones', 'Mezclilla'])], ['Zapatos o botas', n(['Zapatos', 'Botas'])]];
-    return `<header><h1>Combinar</h1></header><div class="scroll stack"><p>Las combinaciones llegan en la siguiente fase y usarán la ropa que guardes aquí.</p><div><h2 style="margin-bottom:6px">Tu ropa de trabajo disponible</h2>${l.map(([k, v]) => `<div class="line"><span>${k}</span><b>${v}</b></div>`).join('')}</div><p class="mute">Con unas 5 camisas, 3 pantalones y 2 pares de calzado ya habrá buena variedad.</p><a class="pri" href="#agregar">Agregar prenda</a></div>`;
+    if (fresh) comb.res = null; const c = comb, r = c.res ||= newLooks(), l = r.looks.find(x => x.lv === c.lv) || r.looks[0], anc = get(c.anchor);
+    const head = `<header><h1>¿A dónde vas?</h1><button class="chip" data-act="clima" aria-label="Clima: ${c.clima}. Tocar para cambiar">${c.clima === 'Calor' ? 'Hace calor' : 'Está fresco'}</button></header><div class="row" data-keep="occ">${chips(Object.keys(Combinar.OCC), 'occ', c.occ)}</div>`;
+    if (!l) return head + `<div class="empty"><h2>Falta ropa para ${esc(c.occ.toLowerCase())}</h2><p class="mute">${esc(missText(['top', 'bottom', 'shoes']))}</p><a class="pri" href="#agregar">Agregar prenda</a></div>`;
+    c.lv = l.lv; const ids = lookIds(l.fit), saved = looks().some(x => x.key === ids.join('|')), worn = ids.length && ids.every(i => get(i).lastUsed === today());
+    return head + `<div class="scroll stack" style="gap:12px">${anc ? `<div class="note go"><span>Con: <b>${esc(anc.name)}</b></span><button class="chip" data-act="unanchor" style="background:#3a3d46">Quitar</button></div>` : ''}
+${collage(l.fit, true)}
+<div class="levels">${Combinar.LEVELS.map((n, i) => `<button data-act="level" data-v="${i}" aria-pressed="${i === l.lv}" ${r.looks.some(x => x.lv === i) ? '' : 'disabled'}>${n}</button>`).join('')}</div>
+<p>${esc(Combinar.why(l.fit, c)) || 'Esta es la mejor opción con lo que tienes disponible.'}</p>
+${r.missing.length ? `<div class="note">${esc(missText(r.missing))}</div>` : r.looks.length < 3 ? '<p class="mute small">Con más ropa disponible podré darte tres opciones.</p>' : ''}
+<div style="display:flex;gap:10px"><button class="sec" data-act="other">Otra idea</button><button class="sec" data-act="nope">No me gusta</button></div>
+${field('Paleta', `<div class="wrap">${chips(Object.keys(Combinar.PAL), 'pal', c.palette)}</div>`)}<p class="mute small">Toca una prenda para cambiarla.</p></div>
+<div class="bar"><button class="sec" data-act="keep" aria-pressed="${saved}">${saved ? 'Guardada' : 'Guardar'}</button><button class="pri" data-act="wearall">${worn ? 'Anotada para hoy' : 'Usar hoy'}</button></div>`;
+  },
+  look(id) {
+    const k = looks().find(x => x.id === id), ps = k ? k.ids.map(get).filter(Boolean) : [];
+    if (!ps.length) return `<header><h1>No encontré esa combinación</h1></header><div class="empty"><a class="pri" href="#favoritos">Ir a favoritos</a></div>`;
+    const wash = ps.filter(i => i.state === 'En lavado'), worn = ps.every(i => i.lastUsed === today());
+    return `<header><a class="round" href="#favoritos" aria-label="Volver a favoritos">${svg('back')}</a><h1 style="flex:1">${esc(k.occ)}</h1></header><div class="scroll stack">${collage(fitOf(ps))}${wash.length ? `<div class="note">En lavado: ${esc(wash.map(i => i.name).join(', '))}.</div>` : ''}${ps.length < k.ids.length ? '<div class="note">Borraste una prenda de esta combinación.</div>' : ''}<div>${ps.map(i => `<a class="line" style="color:inherit;text-decoration:none" href="#prenda-${esc(i.id)}"><span class="mute">${esc(i.cat)}</span><b>${esc(i.name)}</b></a>`).join('')}</div><button class="sec danger" data-act="unkeep">Quitar de favoritos</button></div><div class="bar"><button class="pri" data-act="wearall">${worn ? 'Anotada para hoy' : 'Usar hoy'}</button></div>`;
   },
   agregar() {
     const d = draft;
@@ -242,7 +293,7 @@ ${field('Temporada', `<div class="wrap">${chips(SEASON, 'dseason', d.season)}</d
     const L = (a, b) => b ? `<div class="line"><span class="mute">${a}</span><b>${esc(b)}</b></div>` : '', pf = i.cat === 'Perfumes', w = i.state === 'En lavado';
     return `<div class="scroll stack" style="padding-top:12px"><div class="photo"><img alt="${esc(i.name)}" src="${url(i, showOrig ? 'orig' : 'img')}"><a class="round" href="#closet" aria-label="Volver al clóset" style="position:absolute;left:10px;top:10px;background:var(--bg)">${svg('back')}</a><button class="round" data-act="fav" aria-label="Favorita" aria-pressed="${i.fav}" style="position:absolute;right:10px;top:10px;background:var(--bg);color:var(--ac)">${svg('favoritos', i.fav ? 'currentColor' : 'none')}</button><div class="seg">${chip('Original', 'orig', showOrig)}${chip('Mejorada', 'orig', !showOrig)}</div></div>
 <h1 style="font-size:28px;overflow-wrap:anywhere">${esc(i.name)}</h1><div>${L('Categoría', i.cat)}<div class="line"><span class="mute">Color</span><b class="sw">${[i.color, i.color2].filter(Boolean).map(c => `<i style="background:${hex(c)}"></i>${esc(c)}`).join(' ')}</b></div>${pf ? L('Aroma', i.family) + L('Intensidad', i.power) + L('Momento', i.time) : L('Formalidad', FORMAL[i.formal - 1]) + L('Estampado', i.pattern) + L('Material', i.material)}${L('Marca', i.brand)}${L('Usos', i.uses.join(', '))}${L('Temporada', i.season)}${L('Último uso', ago(i.lastUsed))}
-${pf ? '' : `<div class="line"><span class="mute">Estado</span><button class="chip" data-act="wash">${w ? 'En lavado' : 'Disponible'}</button></div>`}</div><div style="display:flex;gap:10px"><button class="sec" data-act="edit">Editar</button><button class="sec danger" data-act="del">Borrar</button></div></div><div class="bar"><button class="pri" data-act="wear">${i.lastUsed === today() ? 'Anotada para hoy' : 'La uso hoy'}</button></div>`;
+${pf ? '' : `<div class="line"><span class="mute">Estado</span><button class="chip" data-act="wash">${w ? 'En lavado' : 'Disponible'}</button></div>`}</div><div style="display:flex;gap:10px"><button class="sec" data-act="edit">Editar</button><button class="sec danger" data-act="del">Borrar</button></div></div><div class="bar">${Combinar.SLOT[i.cat] && !w ? '<button class="sec" data-act="with">Combinar</button>' : ''}<button class="pri" data-act="wear">${i.lastUsed === today() ? 'Anotada para hoy' : 'La uso hoy'}</button></div>`;
   },
   ajustes() {
     const b = ls.get('backup', ''), app = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -251,16 +302,16 @@ ${app ? '' : '<h2 style="margin-top:8px">Instalar en tu iPhone</h2><ol><li>Abre 
   }
 };
 const NAV = [['closet', 'Clóset'], ['agregar', 'Agregar'], ['combinar', 'Combinar'], ['favoritos', 'Favoritos']];
-const route = () => { const h = location.hash.slice(1); return h.startsWith('prenda-') ? ['prenda', h.slice(7)] : [Object.hasOwn(V, h) ? h : 'closet']; };
+const route = () => { const h = location.hash.slice(1); if (h.startsWith('look-')) return ['look', h.slice(5)]; return h.startsWith('prenda-') ? ['prenda', h.slice(7)] : [Object.hasOwn(V, h) ? h : 'closet']; };
 let last = '';
 function render() {
   const [r, id] = route(), key = r + (id || '') + (r === 'agregar' && draft ? draft.id + !!draft.busy : ''), same = key === last;
   if (brush && r === 'agregar') return; if (r !== 'agregar') brush = null;
-  if (!same) showOrig = false;
+  if (!same) showOrig = false; fresh = !same;
   const pos = same ? view.querySelector('.scroll')?.scrollTop : 0, keep = {}; if (same) view.querySelectorAll('[data-keep]').forEach(e => keep[e.dataset.keep] = e.scrollLeft);
   const cats = same ? $('#cats')?.scrollLeft : 0, a = document.activeElement, foc = same && a?.dataset?.act ? [a.dataset.act, a.dataset.v] : null;
   view.innerHTML = V[r](id); last = key;
-  $('#nav').innerHTML = NAV.map(([k, n]) => `<a href="#${k}" ${k === r || (r === 'prenda' || r === 'ajustes') && k === 'closet' ? 'aria-current="page"' : ''}>${svg(k)}<span>${n}</span></a>`).join('');
+  $('#nav').innerHTML = NAV.map(([k, n]) => `<a href="#${k}" ${k === r || (r === 'prenda' || r === 'ajustes') && k === 'closet' || r === 'look' && k === 'favoritos' ? 'aria-current="page"' : ''}>${svg(k)}<span>${n}</span></a>`).join('');
   if (r === 'closet') list(); if (r === 'agregar') paint();
   if (pos && view.querySelector('.scroll')) view.querySelector('.scroll').scrollTop = pos; if (cats && $('#cats')) $('#cats').scrollLeft = cats;
   view.querySelectorAll('[data-keep]').forEach(e => { if (e.dataset.keep in keep) e.scrollLeft = keep[e.dataset.keep]; else { const p = e.querySelector('[aria-pressed=true]'); if (p) e.scrollLeft = p.offsetLeft - e.offsetLeft - 16; } });
@@ -324,7 +375,7 @@ let ready = null;
 async function exportAll() {
   toast('Preparando el respaldo…');
   try {
-    const files = [['closet.json', new Blob([JSON.stringify({ app: 'mi-closet', v: 1, cats: ls.get('cats', []), items: items.map(({ img, thumb, orig, mask, ...r }) => r) })])]];
+    const files = [['closet.json', new Blob([JSON.stringify({ app: 'mi-closet', v: 1, cats: ls.get('cats', []), looks: looks(), nope: ls.get('nope', []), items: items.map(({ img, thumb, orig, mask, ...r }) => r) })])]];
     for (const i of items) for (const k in KINDS) files.push([`${k}/${i.id}.${KINDS[k]}`, i[k]]);
     ready = new File([await zip(files)], `mi-closet-${today()}.zip`, { type: 'application/zip' });
     const d = $('#dlg'); d.innerHTML = `<h2>Tu respaldo está listo</h2><p class="mute" style="margin-top:8px">${items.length === 1 ? '1 prenda' : items.length + ' prendas'}, ${Math.max(1, Math.round(ready.size / 1e6))} MB. Elige «Guardar en Archivos» para conservarlo.</p><div class="bar"><button class="sec">Cancelar</button><button class="pri">Guardar</button></div>`;
@@ -339,7 +390,7 @@ async function exportAll() {
 }
 const str = (v, d = '') => typeof v === 'string' ? v.slice(0, 120) : d, one = (v, l, d) => l.includes(v) ? v : d;
 async function importAll(f) {
-  let list;
+  let list, lk = [], np = [];
   try {
     const z = await unzip(f), j = JSON.parse(await z.get('closet.json').text()), cn = COLORS.map(c => c[0]); if (j.app !== 'mi-closet') throw new Error('formato');
     list = j.items.map(r => {
@@ -348,11 +399,13 @@ async function importAll(f) {
       for (const k in KINDS) { const b = z.get(`${k}/${r.id}.${KINDS[k]}`); if (!b) throw new Error('formato'); it[k] = new Blob([b], { type: KINDS[k] === 'png' ? 'image/png' : 'image/jpeg' }); }
       return it;
     });
+    lk = (Array.isArray(j.looks) ? j.looks : []).filter(x => x && /^[\w-]{1,40}$/.test(x.id) && USES.includes(x.occ) && Array.isArray(x.ids) && x.ids.every(i => /^[\w-]{1,60}$/.test(i))).map(x => ({ id: x.id, occ: x.occ, ids: x.ids, key: x.ids.join('|') }));
+    np = (Array.isArray(j.nope) ? j.nope : []).filter(x => typeof x === 'string').slice(-300);
     ls.set('cats', [...new Set([...ls.get('cats', []), ...(Array.isArray(j.cats) ? j.cats : []).map(c => str(c)).filter(Boolean)])]);
   } catch (e) { console.error(e); return toast('Ese archivo no es un respaldo de Mi clóset.'); }
   const same = list.filter(i => get(i.id)).length;
   if (!await ask('¿Recuperar este respaldo?', `Tiene ${list.length} prendas.${same ? ` ${same} ya están aquí y se reemplazarán con la versión del respaldo.` : ''} Las demás prendas que tengas se conservan.`, 'Recuperar')) return;
-  try { for (const i of list) await save(i); items.sort((a, b) => b.created - a.created); toast(`${list.length} prendas recuperadas`); go('closet'); } catch (e) { fail(e); render(); }
+  try { for (const i of list) await save(i); const had = new Set(looks().map(x => x.key)); ls.set('looks', [...looks(), ...lk.filter(x => !had.has(x.key))]); ls.set('nope', [...new Set([...ls.get('nope', []), ...np])]); items.sort((a, b) => b.created - a.created); toast(`${list.length} prendas recuperadas`); go('closet'); } catch (e) { fail(e); render(); }
 }
 
 // ---------- Acciones ----------
@@ -374,6 +427,13 @@ const ACT = {
     const [no, yes] = d.querySelectorAll('button'); d.onclose = null; no.onclick = () => d.close();
     yes.onclick = () => { const n = $('#nc').value.trim(); if (!n) return; const old = allCats().find(c => norm(c) === norm(n)); if (!old) ls.set('cats', [...ls.get('cats', []), n]); d.close(); applyCat(draft, old || n); render(); }; d.showModal();
   },
+  occ: v => reset({ occ: v, lv: 0, seen: new Set() }), clima: () => reset({ clima: comb.clima === 'Calor' ? 'Fresco' : 'Calor' }), pal: v => reset({ palette: v }), unanchor: () => reset({ anchor: '' }),
+  level: v => { comb.lv = +v; render(); }, swap, wearall: wearAll,
+  other: () => { comb.res.looks.forEach(l => comb.seen.add(l.key)); let r = newLooks(); if (!r.looks.length || r.looks.every(l => l.stale)) { comb.seen.clear(); r = newLooks(); toast('Ya viste todas; empiezo de nuevo'); } else if (r.looks[0].stale) r.looks = r.looks.filter(l => !l.stale); comb.lv = 0; comb.res = r; up(); render(); },
+  nope: () => { const p = pairKey(current().fit), n = ls.get('nope', []); if (!n.includes(p)) ls.set('nope', [...n, p].slice(-300)); ACT.other(); toast('No la volveré a proponer', 'Deshacer', () => { ls.set('nope', ls.get('nope', []).filter(x => x !== p)); reset({}); }); },
+  keep: () => { const ids = lookIds(current().fit), key = ids.join('|'), l = looks(), has = l.some(x => x.key === key); ls.set('looks', has ? l.filter(x => x.key !== key) : [{ id: Date.now().toString(36), key, occ: comb.occ, ids }, ...l]); ls.set('changes', ls.get('changes', 0) + 1); toast(has ? 'Quitada de favoritos' : 'Guardada en Favoritos'); render(); },
+  unkeep: () => { const id = route()[1], l = looks(); ls.set('looks', l.filter(x => x.id !== id)); go('favoritos'); toast('Combinación quitada', 'Deshacer', () => { ls.set('looks', l); render(); }); },
+  with: () => { const i = get(route()[1]), no = c => Combinar.OCC[c].no.includes(i.cat); Object.assign(comb, { anchor: i.id, res: null, lv: 0, seen: new Set() }); if (no(comb.occ)) comb.occ = Object.keys(Combinar.OCC).find(c => !no(c) && i.uses.includes(c)) || Object.keys(Combinar.OCC).find(c => !no(c)); go('combinar'); },
   save: saveDraft, cancel: () => { const id = draft.id; draft = null; if (queue.length) next(); go('prenda-' + id); },
   skip: async () => { if (!await ask('¿Descartar esta foto?', 'No se guardará en tu clóset. La foto de tu galería no se borra.', 'Descartar', true)) return; next(); },
   orig: v => { showOrig = v === 'Original'; render(); }, fav: () => upd(i => i.fav = !i.fav), wash: () => upd(i => i.state = i.state === 'En lavado' ? 'Disponible' : 'En lavado'),
@@ -400,5 +460,5 @@ addEventListener('hashchange', render);
   try { items = (await tx('readonly', s => s.getAll())).sort((a, b) => b.created - a.created); }
   catch (e) { console.error(e); view.innerHTML = '<div class="empty"><h2>No pude abrir tu clóset</h2><p class="mute">Sal del modo privado de Safari y vuelve a abrir la app.</p></div>'; return; }
   render();
-  if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(console.error);
+  if ('serviceWorker' in navigator && isSecureContext) { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !draft) location.reload(); }); navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(console.error); }
 })();

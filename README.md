@@ -1,6 +1,6 @@
 # virtual-closet
 
-Mi clóset, fase 1: catálogo de ropa para iPhone.
+Mi clóset: catálogo de ropa y combinaciones para iPhone.
 
 Es una app web: necesita estar en una dirección https para instalarse en el iPhone.
 Requiere iOS 16.4 o posterior.
@@ -19,7 +19,7 @@ Haz respaldos en Ajustes > Guardar respaldo. Es un .zip normal con tus fotos ade
 
 ## Para quien modifique el código
 
-Al cambiar cualquier archivo, sube el número de versión en la primera línea de sw.js.
+Al cambiar cualquier archivo, sube el número de versión (V) en sw.js. Las reglas para combinar están en combinar.js.
 
 ## Componentes de terceros
 
