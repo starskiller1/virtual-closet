@@ -17,7 +17,7 @@ Requiere iOS 16.4 o posterior.
 Las fotos se procesan y se guardan solo en tu teléfono.
 Haz respaldos en Ajustes > Guardar respaldo. Es un .zip normal con tus fotos adentro.
 
-## Para quien modifique el c��digo
+## Para quien modifique el código
 
 Al cambiar cualquier archivo, sube el número de versión en la primera línea de sw.js.
 
